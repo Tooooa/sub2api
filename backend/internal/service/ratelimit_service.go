@@ -405,6 +405,9 @@ func (s *RateLimitService) HandleUpstreamError(ctx context.Context, account *Acc
 		}
 	}
 
+	if statusCode != http.StatusTooManyRequests && s.handleBigModelError(ctx, account, statusCode, headers, responseBody) {
+		return false
+	}
 	upstreamMsg := safeUpstreamAccountErrorMessage(responseBody)
 
 	// Command Code 用量超限按文案区分、与状态码无关（见 ratelimit_command_code.go）；
@@ -1213,7 +1216,7 @@ func (s *RateLimitService) handle429(ctx context.Context, account *Account, head
 		s.handleOllamaCloudUsage429(ctx, account, headers)
 		return
 	}
-	if s.handleBigModel429(ctx, account, headers, responseBody) {
+	if s.handleBigModelError(ctx, account, http.StatusTooManyRequests, headers, responseBody) {
 		return
 	}
 	// 国产供应商（kimi/zhipu/deepseek）的 429 走专用可恢复路径：余额不足 → 临时停调，

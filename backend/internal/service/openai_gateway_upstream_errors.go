@@ -279,6 +279,10 @@ func (s *OpenAIGatewayService) shouldFailoverOpenAIUpstreamResponse(account *Acc
 		isOpenAICompatibleModelNotFound400(upstreamBody) {
 		return true
 	}
+	if statusCode == http.StatusBadRequest && s != nil && s.accountRepo != nil &&
+		isDomesticBigModelAccount(account) && account.ShouldHandleErrorCode(statusCode) && bigModelAccountExhausted(bigModelErrorCode(upstreamBody)) {
+		return true
+	}
 	if s.shouldFailoverUpstreamError(statusCode) {
 		return true
 	}

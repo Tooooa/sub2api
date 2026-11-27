@@ -388,6 +388,31 @@ func (s *OpenAIGatewayService) blockAccountSchedulingLocked(account *Account, un
 	}
 }
 
+// Process-local limits survive a fresh account snapshot with empty DB cooldowns.
+func (s *OpenAIGatewayService) blockTransientAccountScheduling(id int64, until time.Time) {
+	mu := s.openAIAccountRuntimeBlockLock(id)
+	mu.Lock()
+	defer mu.Unlock()
+	if current, ok := s.transientAccountBlockUntil.Load(id); !ok || until.After(current.(time.Time)) {
+		s.transientAccountBlockUntil.Store(id, until)
+	}
+}
+
+func (s *OpenAIGatewayService) transientAccountSchedulingBlocked(id int64) bool {
+	for {
+		current, ok := s.transientAccountBlockUntil.Load(id)
+		if !ok {
+			return false
+		}
+		if time.Now().Before(current.(time.Time)) {
+			return true
+		}
+		if s.transientAccountBlockUntil.CompareAndDelete(id, current) {
+			return false
+		}
+	}
+}
+
 func (s *OpenAIGatewayService) ClearAccountSchedulingBlock(accountID int64) {
 	if s == nil || accountID <= 0 {
 		return
@@ -395,6 +420,7 @@ func (s *OpenAIGatewayService) ClearAccountSchedulingBlock(accountID int64) {
 	mu := s.openAIAccountRuntimeBlockLock(accountID)
 	mu.Lock()
 	defer mu.Unlock()
+	s.transientAccountBlockUntil.Delete(accountID)
 	s.openaiAccountRuntimeBlockUntil.Delete(accountID)
 	s.openaiOAuth429RetryStartedAt.Delete(accountID)
 	s.openaiAccountRuntimeBlockGeneration.Store(accountID, s.openaiAccountRuntimeBlockSequence.Add(1))
@@ -565,6 +591,9 @@ func (s *OpenAIGatewayService) clearOpenAIAccountRuntimeBlockIfUnchanged(account
 func (s *OpenAIGatewayService) isOpenAIAccountRequestRuntimeBlocked(account *Account, requestedModel string) bool {
 	if s == nil {
 		return false
+	}
+	if account != nil && s.transientAccountSchedulingBlocked(account.ID) {
+		return true
 	}
 	snapshot := s.peekOpenAIAccountRuntimeBlock(account)
 	if snapshot.blocked {

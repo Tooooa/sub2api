@@ -34,14 +34,22 @@ The following are deliberately not part of this customization layer:
 
 ## BigModel error handling
 
-OpenAI-compatible API-key accounts pointing to `open.bigmodel.cn` use
-BigModel's business codes in HTTP 429 responses. Codes 1302 and 1305 use
-`Retry-After` when available and the configured short rate-limit cooldown
-otherwise. Exhausted-quota codes 1308, 1310 and 1316–1321 pause scheduling
-until the reset time in the response, interpreting timestamps without an
-offset as UTC+8. A missing or expired reset time triggers a 30-minute pause.
-Code 1113 uses the existing balance cooldown, which defaults to 20 minutes.
-After topping up, use the account's recovery action to clear the pause early.
+Domestic Zhipu and OpenAI-compatible API-key accounts using `open.bigmodel.cn`
+read the structured upstream `error.code`. For HTTP 429 codes 1302 and 1303,
+the gateway uses `Retry-After` or the configured fallback. Delays under 60
+seconds stay in the running gateway, keeping the account in the Redis
+scheduler bucket during outbox rebuilds. Longer delays are persisted.
+429 codes 1305 (model congestion) and 1234 (transient network error) allow
+the current request to switch accounts without cooling the account.
+
+Quota codes 1308, 1310 and 1316–1321 use the reset in the response. Timestamps
+without an offset use UTC+8. Without a future timestamp, native Coding Plan
+accounts use their available quota snapshot, otherwise the pause is 30 minutes.
+Code 1309 pauses an expired plan for 30 minutes. Code 1113 uses the balance
+cooldown (20 minutes by default). These durable signals also apply to upstream
+errors such as HTTP 400, 500 and 502. The managed gateway can retry a 400
+carrying one of these account exhaustion codes on another account. After topping
+up or renewing, the operator can clear the pause with account recovery.
 
 ## Updating from upstream
 
