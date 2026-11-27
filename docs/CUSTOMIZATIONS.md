@@ -21,9 +21,8 @@ operational extensions:
    - `tools/ai-log-pipeline/` and `deploy/AI_LOGGING.md`
    - Durable bounded source spool, Kafka delivery and cleaned HDD archive
 
-Everything else should continue to follow upstream. In particular, image model
-routing, model defaults, retry policy, migrations, API behavior, and normal CI
-workflows are upstream-owned. The production image currently uses upstream's
+Upstream remains the default for image model routing, model defaults, migrations,
+API behavior, and normal CI workflows. The production image currently uses upstream's
 `gpt-5.6-luna` Responses driver for the `gpt-image-2` image tool, with
 `SUB2API_IMAGES_MAIN_MODEL` available as the upstream-provided override.
 
@@ -32,6 +31,17 @@ The following are deliberately not part of this customization layer:
 - the former retry-count change from 5 to 10;
 - account-specific operational skills;
 - a repository-scheduled production auto-deploy workflow.
+
+## BigModel error handling
+
+OpenAI-compatible API-key accounts pointing to `open.bigmodel.cn` use
+BigModel's business codes in HTTP 429 responses. Codes 1302 and 1305 use
+`Retry-After` when available and the configured short rate-limit cooldown
+otherwise. Exhausted-quota codes 1308, 1310 and 1316–1321 pause scheduling
+until the reset time in the response, interpreting timestamps without an
+offset as UTC+8. A missing or expired reset time triggers a 30-minute pause.
+Code 1113 uses the existing balance cooldown, which defaults to 20 minutes.
+After topping up, use the account's recovery action to clear the pause early.
 
 ## Updating from upstream
 
