@@ -29,6 +29,10 @@ func RegisterUserRoutes(
 		user := authenticated.Group("/user")
 		{
 			user.GET("/profile", h.User.GetProfile)
+			if h.UserAutoRouting != nil {
+				user.GET("/model-routing", h.UserAutoRouting.Get)
+				user.PUT("/model-routing", h.UserAutoRouting.Put)
+			}
 			user.PUT("/password", h.User.ChangePassword)
 			user.PUT("", h.User.UpdateProfile)
 			user.GET("/aff", h.User.GetAffiliate)

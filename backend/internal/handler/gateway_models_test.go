@@ -1830,3 +1830,36 @@ func TestGatewayModels_CompositeCodexRouteLookupErrorKeepsFallback(t *testing.T)
 		})
 	}
 }
+
+func TestGatewayModelsListsAutoOnlyWhenEnabled(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const groupID int64 = 4
+	h := newGatewayModelsHandlerForTest(&gatewayModelsAccountRepoStub{})
+	for _, tc := range []struct {
+		name      string
+		allowlist service.GroupModelAllowlist
+		want      bool
+	}{
+		{"enabled", service.GroupModelAllowlist{Enabled: true, Models: []string{"glm-5.4", "auto"}}, true},
+		{"not listed", service.GroupModelAllowlist{Enabled: true, Models: []string{"glm-5.4"}}, false},
+		{"disabled", service.GroupModelAllowlist{Models: []string{"auto"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+			c.Set(string(middleware2.ContextKeyAPIKey), &service.APIKey{Group: &service.Group{
+				ID: groupID, Platform: service.PlatformOpenAI, ModelAllowlist: tc.allowlist,
+			}})
+			h.Models(c)
+			require.Equal(t, http.StatusOK, rec.Code)
+			var got gatewayModelsResponseForTest
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+			found := false
+			for _, model := range got.Data {
+				found = found || model.ID == "auto"
+			}
+			require.Equal(t, tc.want, found)
+		})
+	}
+}

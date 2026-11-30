@@ -1,0 +1,67 @@
+name: Wuhan auto model deployment image
+
+on:
+  push:
+    branches: [feat/user-auto-model-routing]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - name: Run gateway and user routing tests
+        working-directory: backend
+        run: go test -tags unit ./internal/service ./internal/handler ./internal/server/...
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: docker/setup-buildx-action@v3
+      - name: Export the linux/amd64 deployment image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          tags: sub2api:0.2.20-custom.2-auto-${{ github.sha }}
+          build-args: |
+            VERSION=0.2.20-custom.2-auto
+            COMMIT=${{ github.sha }}
+            GOPROXY=https://proxy.golang.org,direct
+            GOSUMDB=sum.golang.org
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          outputs: type=docker,dest=/tmp/wuhan-auto-linux-amd64.tar
+      - name: Verify image identity
+        working-directory: /tmp
+        env:
+          IMAGE: sub2api:0.2.20-custom.2-auto-${{ github.sha }}
+        run: |
+          docker load --input wuhan-auto-linux-amd64.tar
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE")" = linux/amd64
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")" = "$GITHUB_SHA"
+          docker image inspect --format '{"id":"{{.Id}}","os":"{{.Os}}","arch":"{{.Architecture}}"}' "$IMAGE" > image-identity.json
+          docker run --rm --entrypoint /app/sub2api "$IMAGE" --version 2>&1 | tee version.txt
+          grep -F "$GITHUB_SHA" version.txt
+          sha256sum wuhan-auto-linux-amd64.tar > image.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wuhan-auto-linux-amd64
+          path: |
+            /tmp/wuhan-auto-linux-amd64.tar
+            /tmp/image-identity.json
+            /tmp/version.txt
+            /tmp/image.sha256
+          if-no-files-found: error
+          retention-days: 5

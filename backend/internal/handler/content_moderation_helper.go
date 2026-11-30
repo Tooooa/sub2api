@@ -35,7 +35,13 @@ func clientRequestedModel(c *gin.Context, fallback string) string {
 }
 
 func clientRequestedUsageFields(c *gin.Context, mapping service.ChannelMappingResult, fallbackModel, upstreamModel string) service.ChannelUsageFields {
-	return mapping.ToUsageFields(clientRequestedModel(c, fallbackModel), upstreamModel)
+	publicModel := clientRequestedModel(c, fallbackModel)
+	if publicModel == service.AutoModel {
+		fields := mapping.ToUsageFields(fallbackModel, upstreamModel)
+		fields.RequestedModelOverride = publicModel
+		return fields
+	}
+	return mapping.ToUsageFields(publicModel, upstreamModel)
 }
 
 func runContentModeration(c *gin.Context, reqLog *zap.Logger, svc *service.ContentModerationService, apiKey *service.APIKey, subject middleware2.AuthSubject, protocol string, model string, body []byte) *service.ContentModerationDecision {

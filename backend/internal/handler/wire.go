@@ -200,11 +200,16 @@ func ProvideHandlers(
 	modelPlazaHandler *ModelPlazaHandler,
 	asyncImageHandler *AsyncImageHandler,
 	batchImageHandler *BatchImageHandler,
+	autoModelRouting *service.AutoModelRouting,
+	userAutoRouting *AutoModelRoutingHandler,
 	_ *service.IdempotencyCoordinator,
 	_ *service.IdempotencyCleanupService,
 	_ *service.OpenAIQuotaAutoResetService,
 ) *Handlers {
+	openaiGatewayHandler.autoModelRouting = autoModelRouting
 	return &Handlers{
+		AutoModelRouting: autoModelRouting,
+		UserAutoRouting:  userAutoRouting,
 		Auth:             authHandler,
 		User:             userHandler,
 		APIKey:           apiKeyHandler,
@@ -234,6 +239,7 @@ var ProviderSet = wire.NewSet(
 	// Top-level handlers
 	NewAuthHandler,
 	NewUserHandler,
+	NewAutoModelRoutingHandler,
 	NewAPIKeyHandler,
 	NewUsageHandler,
 	NewRedeemHandler,

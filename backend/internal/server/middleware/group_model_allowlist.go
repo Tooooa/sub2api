@@ -72,6 +72,9 @@ func GroupModelAllowlist() gin.HandlerFunc {
 
 		blocked := ""
 		for _, candidate := range models {
+			if service.IsAutoModel(candidate) && service.AutoRoutingEnabled(apiKey.Group) {
+				c.Set(autoModelCandidateKey, true)
+			}
 			if !allowlist.Allows(candidate) {
 				blocked = candidate
 				break

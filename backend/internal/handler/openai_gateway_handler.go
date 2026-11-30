@@ -30,11 +30,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 	"go.uber.org/zap"
 )
 
 // OpenAIGatewayHandler handles OpenAI API gateway requests
 type OpenAIGatewayHandler struct {
+	autoModelRouting           *service.AutoModelRouting
 	compositeResolver          *service.CompositeRouteResolver
 	gatewayService             *service.OpenAIGatewayService
 	billingCacheService        *service.BillingCacheService
@@ -2533,6 +2535,30 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	// Keep the client model in the frame for admission, response identity and usage.
 	// Apply the resolved upstream model through MapRequestModel on every turn.
 	wsRouteModel := reqModel
+	autoConnection := service.IsAutoModel(reqModel) && h.autoModelRouting != nil && service.AutoRoutingEnabled(apiKey.Group)
+	var autoRequest service.AutoRouteRequest
+	if autoConnection {
+		autoRequest = service.AutoRouteRequest{
+			Capability: service.OpenAIEndpointCapabilityChatCompletions,
+			WebSocket:  true,
+			Session:    service.AutoRouteSession(c.Request.Header, firstMessage),
+		}
+		if autoRequest.Session == "" {
+			autoRequest.Session = uuid.NewString()
+		}
+		decision, routeErr := h.autoModelRouting.Resolve(ctx, apiKey.UserID, apiKey.Group, autoRequest)
+		if routeErr != nil || decision.Model == "" {
+			closeOpenAIClientWS(wsConn, coderws.StatusTryAgainLater, "No eligible text model is currently available for auto routing")
+			return
+		}
+		firstMessage, err = sjson.SetBytes(firstMessage, "model", decision.Model)
+		if err != nil {
+			closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "Could not rewrite the auto model")
+			return
+		}
+		reqModel, wsRouteModel = decision.Model, decision.Model
+		c.Request = c.Request.WithContext(service.WithAutoRequestedModel(c.Request.Context()))
+	}
 	if apiKey.Group != nil && apiKey.Group.Platform == service.PlatformComposite {
 		decision, resolveErr := h.compositeResolver.Resolve(c.Request.Context(), apiKey.Group.ID, reqModel, service.CompositeRouteEndpointResponses)
 		if resolveErr != nil {
@@ -2997,10 +3023,21 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				// 帧内重复 model 键/大小写变体/嵌套 session.model 额外逐一校验，
 				// 防止候选集非空时掩盖被轮换掉的禁用模型。
 				candidates := append([]string{model}, requestmodel.FromBodyCandidates("", "application/json", payload)...)
-				if blocked := blockedModelAllowlistCandidate(apiKey.Group, candidates); blocked != "" {
+				group := apiKey.Group
+				if autoConnection {
+					group = refreshOpenAIWSTurnBillingAPIKey(ctx, h.apiKeyService, apiKey).Group
+					candidates = append(candidates, service.AutoModel, wsRouteModel)
+				}
+				if blocked := blockedModelAllowlistCandidate(group, candidates); blocked != "" {
 					service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
 					middleware2.MarkIngressRejected(c, middleware2.IngressRejectModelNotAllowed)
 					return service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, fmt.Sprintf("Model %q is not available for this group", blocked), nil)
+				}
+				if autoConnection {
+					decision, routeErr := h.autoModelRouting.Resolve(ctx, apiKey.UserID, group, autoRequest)
+					if routeErr != nil || decision.Model != wsRouteModel {
+						return service.NewOpenAIWSClientCloseError(coderws.StatusTryAgainLater, "auto route changed; please reconnect", routeErr)
+					}
 				}
 				if decision := h.checkSecurityAuditStage(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIResponses, model, payload, "subsequent_turn"); decision != nil && !decision.AllowNextStage {
 					writeSecurityAuditWSError(ctx, wsConn, decision)
@@ -3015,6 +3052,14 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				}
 				setOpsRequestContext(c, model, true)
 				routeModel := model
+				if autoConnection {
+					if model != reqModel && !service.IsAutoModel(model) {
+						return "", newOpenAIWSUnsupportedModelSwitchError(model)
+					}
+					routeModel = wsRouteModel
+				} else if service.IsAutoModel(model) && service.AutoRoutingEnabled(apiKey.Group) {
+					return "", newOpenAIWSUnsupportedModelSwitchError(model)
+				}
 				if apiKey.Group != nil && apiKey.Group.Platform == service.PlatformComposite {
 					// The account, target platform and route context are connection-scoped.
 					// A different public model needs a new connection and fresh resolution.
@@ -3101,6 +3146,12 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 				}
 				if result != nil {
 					turnUpstreamModel = strings.TrimSpace(result.UpstreamModel)
+					if autoConnection {
+						turnRequestedModel = wsRouteModel
+						if service.IsAutoModel(result.Model) {
+							result.Model = wsRouteModel
+						}
+					}
 				}
 				var turnMapping service.ChannelMappingResult
 				if snapshot := turnChannelMapping.Load(); snapshot != nil && snapshot.turn == turn {
@@ -3112,6 +3163,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					turnUpstreamModel = turnRequestedModel
 				}
 				turnUsageFields := turnMapping.ToUsageFields(turnRequestedModel, turnUpstreamModel)
+				if autoConnection {
+					turnUsageFields.RequestedModelOverride = service.AutoModel
+				}
 				cyberMarked := service.GetOpsCyberPolicy(c) != nil
 				h.recordCyberPolicyIfMarked(c, apiKey, account, subscription, turnRequestedModel, turnErr != nil, cyberBlockBody, turnUsageFields, requestPayloadHash)
 				cyberBlockedThisConn, cyberBlockPendingAfterFailover = advanceOpenAIWSCyberBlockState(
