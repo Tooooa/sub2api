@@ -48,6 +48,7 @@ func AutoModelRouting(routing *service.AutoModelRouting) gin.HandlerFunc {
 			return
 		}
 		key, _ := GetAPIKeyFromContext(c)
+		request.UserRole, _ = GetUserRoleFromContext(c)
 		request.Session = service.AutoRouteSession(c.Request.Header, body)
 		decision, err := routing.Resolve(c.Request.Context(), key.UserID, key.Group, request)
 		c.Header("X-Sub2API-Auto-Route-Reason", decision.Reason)
@@ -63,7 +64,11 @@ func AutoModelRouting(routing *service.AutoModelRouting) gin.HandlerFunc {
 			return
 		}
 		requestmodel.ResetRequestBody(c.Request, rewritten)
-		c.Request = c.Request.WithContext(service.WithAutoRequestedModel(c.Request.Context()))
+		ctx := service.WithAutoRequestedModel(c.Request.Context())
+		if decision.SkipAstra {
+			ctx = service.WithAstraQuotaExhausted(ctx)
+		}
+		c.Request = c.Request.WithContext(ctx)
 		c.Header("X-Sub2API-Auto-Routed-Model", decision.Model)
 		c.Next()
 	}

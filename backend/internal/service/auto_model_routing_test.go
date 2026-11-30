@@ -50,23 +50,23 @@ func TestAutoRouteSmartAndManualSelection(t *testing.T) {
 	}
 	candidates := autoRouteCandidates(group, config)
 	require.Equal(t, []string{autoPrimaryModel, autoFallbackModel, "glm-5.3"}, candidates)
-	require.Equal(t, AutoRouteDecision{autoPrimaryModel, "smart_primary"}, chooseAutoRoute(group, config, candidates, probe))
+	require.Equal(t, AutoRouteDecision{Model: autoPrimaryModel, Reason: "smart_primary"}, chooseAutoRoute(group, config, candidates, probe))
 
 	probe[autoPrimaryModel] = autoRouteAvailability{healthy: true}
-	require.Equal(t, AutoRouteDecision{autoFallbackModel, "smart_fallback"}, chooseAutoRoute(group, config, candidates, probe))
+	require.Equal(t, AutoRouteDecision{Model: autoFallbackModel, Reason: "smart_fallback"}, chooseAutoRoute(group, config, candidates, probe))
 	delete(probe, autoPrimaryModel)
-	require.Equal(t, AutoRouteDecision{autoFallbackModel, "smart_fallback"}, chooseAutoRoute(group, config, candidates, probe))
+	require.Equal(t, AutoRouteDecision{Model: autoFallbackModel, Reason: "smart_fallback"}, chooseAutoRoute(group, config, candidates, probe))
 	probe[autoPrimaryModel] = autoRouteAvailability{healthy: true}
 
 	config.Mode, config.ManualModel = "manual", autoFallbackModel
 	probe[autoFallbackModel] = autoRouteAvailability{healthy: true}
-	require.Equal(t, AutoRouteDecision{autoFallbackModel, "manual"}, chooseAutoRoute(group, config, candidates, probe))
+	require.Equal(t, AutoRouteDecision{Model: autoFallbackModel, Reason: "manual"}, chooseAutoRoute(group, config, candidates, probe))
 	delete(probe, autoFallbackModel)
-	require.Equal(t, AutoRouteDecision{autoPrimaryModel, "manual_unavailable"}, chooseAutoRoute(group, config, candidates, probe))
+	require.Equal(t, AutoRouteDecision{Model: autoPrimaryModel, Reason: "manual_unavailable"}, chooseAutoRoute(group, config, candidates, probe))
 	group = testAutoRouteGroup(autoPrimaryModel, "glm-5.3")
 	candidates = autoRouteCandidates(group, config)
 	require.Equal(t, []string{autoPrimaryModel, "glm-5.3"}, candidates)
-	require.Equal(t, AutoRouteDecision{autoPrimaryModel, "manual_not_allowed"}, chooseAutoRoute(group, config, candidates, probe))
+	require.Equal(t, AutoRouteDecision{Model: autoPrimaryModel, Reason: "manual_not_allowed"}, chooseAutoRoute(group, config, candidates, probe))
 }
 
 func TestAutoRouteSessionSwitchAcrossSlots(t *testing.T) {
@@ -91,10 +91,10 @@ func TestAutoRouteSessionSwitchAcrossSlots(t *testing.T) {
 	request := AutoRouteRequest{Session: "same-client-session"}
 	decision, err := first.Resolve(ctx, 42, group, request)
 	require.NoError(t, err)
-	require.Equal(t, AutoRouteDecision{autoFallbackModel, "smart_fallback"}, decision)
+	require.Equal(t, AutoRouteDecision{Model: autoFallbackModel, Reason: "smart_fallback"}, decision)
 	decision, err = second.Resolve(ctx, 42, group, request)
 	require.NoError(t, err)
-	require.Equal(t, AutoRouteDecision{autoFallbackModel, "session_sticky"}, decision)
+	require.Equal(t, AutoRouteDecision{Model: autoFallbackModel, Reason: "session_sticky"}, decision)
 
 	config := DefaultAutoRouteConfig()
 	config.PrimaryModel = "glm-5.3"
@@ -108,10 +108,10 @@ func TestAutoRouteSessionSwitchAcrossSlots(t *testing.T) {
 	}, time.Second, time.Millisecond)
 	decision, err = second.Resolve(ctx, 42, group, request)
 	require.NoError(t, err)
-	require.Equal(t, AutoRouteDecision{"glm-5.3", "smart_primary"}, decision)
+	require.Equal(t, AutoRouteDecision{Model: "glm-5.3", Reason: "smart_primary"}, decision)
 	decision, err = second.Resolve(ctx, 43, group, request)
 	require.NoError(t, err)
-	require.Equal(t, AutoRouteDecision{autoFallbackModel, "smart_fallback"}, decision)
+	require.Equal(t, AutoRouteDecision{Model: autoFallbackModel, Reason: "smart_fallback"}, decision)
 }
 
 func TestAutoRouteValidationAndSession(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,11 +53,14 @@ type autoRouteMemoryEntry struct {
 }
 
 type AutoRouteDecision struct {
-	Model  string `json:"preview_resolved_model"`
-	Reason string `json:"reason"`
+	SkipAstra bool   `json:"-"`
+	Model     string `json:"preview_resolved_model"`
+	Reason    string `json:"reason"`
 }
 
 type AutoRouteRequest struct {
+	UserRole   string
+	SkipAstra  bool
 	Capability OpenAIEndpointCapability
 	Compact    bool
 	WebSocket  bool
@@ -73,6 +77,7 @@ type autoRouteProbe func(context.Context, *Group, []string, AutoRouteRequest) (m
 // AutoModelRouting holds per-user preferences and selects a model before the
 // normal gateway scheduler acquires account slots and performs billing.
 type AutoModelRouting struct {
+	quota    *AstraQuota
 	settings SettingRepository
 	redis    *redis.Client
 	probe    autoRouteProbe
@@ -83,14 +88,17 @@ type AutoModelRouting struct {
 	listening  atomic.Bool
 }
 
-func NewAutoModelRouting(settings SettingRepository, client *redis.Client, gateway *OpenAIGatewayService) *AutoModelRouting {
+func NewAutoModelRouting(settings SettingRepository, client *redis.Client, gateway *OpenAIGatewayService, quota *AstraQuota) *AutoModelRouting {
 	return &AutoModelRouting{
+		quota:    quota,
 		settings: settings,
 		redis:    client,
 		probe:    gateway.autoRouteAvailability,
 		memory:   make(map[int64]autoRouteMemoryEntry),
 	}
 }
+
+func (s *AutoModelRouting) AstraQuota() *AstraQuota { return s.quota }
 
 func DefaultAutoRouteConfig() AutoRouteConfig {
 	return AutoRouteConfig{Mode: "smart", PrimaryModel: autoPrimaryModel, FallbackModel: autoFallbackModel, ManualModel: autoPrimaryModel}
@@ -354,16 +362,26 @@ func (s *AutoModelRouting) Resolve(ctx context.Context, userID int64, group *Gro
 	if err != nil {
 		return AutoRouteDecision{}, err
 	}
+	if s.quota != nil && request.UserRole == RoleUser {
+		status, err := s.quota.Status(ctx, userID, request.UserRole)
+		request.SkipAstra = err != nil || status.Exhausted()
+	}
 	return s.resolve(ctx, userID, group, request, version)
 }
 
-func (s *AutoModelRouting) Preview(ctx context.Context, userID int64, group *Group, cfg AutoRouteConfig) (AutoRouteDecision, error) {
-	return s.resolve(ctx, userID, group, AutoRouteRequest{Capability: OpenAIEndpointCapabilityChatCompletions}, autoRouteVersion{Config: cfg})
+func (s *AutoModelRouting) Preview(ctx context.Context, userID int64, group *Group, cfg AutoRouteConfig, quota AstraQuotaStatus) (AutoRouteDecision, error) {
+	return s.resolve(ctx, userID, group, AutoRouteRequest{Capability: OpenAIEndpointCapabilityChatCompletions, SkipAstra: quota.Exhausted()}, autoRouteVersion{Config: cfg})
 }
 
 func (s *AutoModelRouting) resolve(ctx context.Context, userID int64, group *Group, request AutoRouteRequest, version autoRouteVersion) (AutoRouteDecision, error) {
 	cfg := version.Config
 	candidates := autoRouteCandidates(group, cfg)
+	if request.SkipAstra {
+		if cfg.Mode == "manual" && IsAstraModel(cfg.ManualModel) && group.ModelAllowlist.Allows(autoFallbackModel) {
+			candidates = append(candidates, autoFallbackModel)
+		}
+		candidates = slices.DeleteFunc(candidates, IsAstraModel)
+	}
 	if len(candidates) == 0 {
 		return AutoRouteDecision{Reason: "unavailable"}, nil
 	}
@@ -373,6 +391,10 @@ func (s *AutoModelRouting) resolve(ctx context.Context, userID int64, group *Gro
 	}
 
 	decision := chooseAutoRoute(group, cfg, candidates, availability)
+	decision.SkipAstra = request.SkipAstra
+	if request.SkipAstra && cfg.Mode == "manual" && IsAstraModel(cfg.ManualModel) {
+		decision.Reason = "astra_quota_fallback"
+	}
 	if cfg.Mode != "smart" || request.Session == "" || s.redis == nil || decision.Model == "" {
 		return decision, nil
 	}
@@ -381,14 +403,14 @@ func (s *AutoModelRouting) resolve(ctx context.Context, userID int64, group *Gro
 	if cached, err := s.redis.Get(ctx, key).Result(); err == nil {
 		if availability[cached].healthy {
 			_ = s.redis.Expire(ctx, key, autoSessionTTL).Err()
-			return AutoRouteDecision{Model: cached, Reason: "session_sticky"}, nil
+			return AutoRouteDecision{Model: cached, Reason: "session_sticky", SkipAstra: request.SkipAstra}, nil
 		}
 		_ = replaceAutoRouteSession.Run(ctx, s.redis, []string{key}, cached, decision.Model, autoSessionTTL.Milliseconds()).Err()
 	} else if errors.Is(err, redis.Nil) {
 		won, err := s.redis.SetNX(ctx, key, decision.Model, autoSessionTTL).Result()
 		if err == nil && !won {
 			if winner, err := s.redis.Get(ctx, key).Result(); err == nil && availability[winner].healthy {
-				return AutoRouteDecision{Model: winner, Reason: "session_sticky"}, nil
+				return AutoRouteDecision{Model: winner, Reason: "session_sticky", SkipAstra: request.SkipAstra}, nil
 			}
 		}
 	}
@@ -490,10 +512,13 @@ func (s *OpenAIGatewayService) autoRouteAvailability(ctx context.Context, group 
 	result := make(map[string]autoRouteAvailability, len(models))
 	for _, model := range models {
 		mapping, restricted := s.ResolveChannelMappingAndRestrict(ctx, &group.ID, model)
-		if restricted || s.checkChannelPricingRestriction(ctx, &group.ID, mapping.MappedModel) {
+		if restricted || (req.SkipAstra && IsAstraModel(mapping.MappedModel)) || s.checkChannelPricingRestriction(ctx, &group.ID, mapping.MappedModel) {
 			continue
 		}
 		for _, account := range eligible {
+			if req.SkipAstra && IsAstraModel(resolveOpenAIAccountUpstreamModelForRequest(account, mapping.MappedModel, req.Compact)) {
+				continue
+			}
 			if !isOpenAICompatibleAccountEligibleForRequest(ctx, account, group.Platform, mapping.MappedModel, req.Compact, req.Capability) ||
 				s.isOpenAIAccountRequestRuntimeBlocked(account, mapping.MappedModel) {
 				continue

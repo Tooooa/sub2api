@@ -401,6 +401,9 @@ func openAICompatibleAccountEligibilityFailureReasonBeforeProfit(ctx context.Con
 			return "account_model_not_owned"
 		}
 	}
+	if astraQuotaExhausted(ctx) && IsAstraModel(resolveOpenAIAccountUpstreamModelForRequest(account, requestedModel, requireCompact)) {
+		return "astra_quota_exhausted"
+	}
 	if account.Platform != platform || !account.IsOpenAICompatible() {
 		return "platform_mismatch"
 	}

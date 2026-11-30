@@ -74,19 +74,26 @@ func (h *AutoModelRoutingHandler) modelRouting(c *gin.Context, update bool) {
 			return
 		}
 	}
-	preview, err := h.routing.Preview(ctx, subject.UserID, group, cfg)
+	role, _ := middleware.GetUserRoleFromContext(c)
+	quota, quotaErr := h.routing.AstraQuota().Status(ctx, subject.UserID, role)
+	if quotaErr != nil {
+		response.ErrorFrom(c, quotaErr)
+		return
+	}
+	preview, err := h.routing.Preview(ctx, subject.UserID, group, cfg, quota)
 	if err != nil {
 		// An unavailable scheduler must never make a committed save look failed.
 		preview.Reason = "preview_unavailable"
 	}
 	glm, gpt := service.AutoRouteModels(group)
 	response.Success(c, struct {
-		Config    service.AutoRouteConfig `json:"config"`
-		GLMModels []string                `json:"glm_models"`
-		GPTModels []string                `json:"gpt_models"`
-		GroupID   int64                   `json:"group_id"`
+		AstraQuota service.AstraQuotaStatus `json:"astra_quota"`
+		Config     service.AutoRouteConfig  `json:"config"`
+		GLMModels  []string                 `json:"glm_models"`
+		GPTModels  []string                 `json:"gpt_models"`
+		GroupID    int64                    `json:"group_id"`
 		service.AutoRouteDecision
-	}{Config: cfg, GLMModels: glm, GPTModels: gpt, GroupID: group.ID, AutoRouteDecision: preview})
+	}{AstraQuota: quota, Config: cfg, GLMModels: glm, GPTModels: gpt, GroupID: group.ID, AutoRouteDecision: preview})
 }
 
 func (h *AutoModelRoutingHandler) availableRoutingGroup(ctx context.Context, userID, groupID int64) (*service.Group, error) {

@@ -575,6 +575,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	forwardBody := openAIModelMappedBody(body, channelMapping.Mapped, channelMapping.MappedModel, h.gatewayService.ReplaceModelInBody)
 	seedOpenAIForwardImageIntentHint(c, channelMapping.Mapped, imageIntent)
 	forwardModel := openAIChannelForwardModel(channelMapping, reqModel)
+	if h.rejectAstraQuota(c, apiKey, forwardModel, false, false) {
+		return
+	}
 	c.Request = c.Request.WithContext(service.WithOpenAIForwardModel(
 		c.Request.Context(),
 		forwardModel,
@@ -740,6 +743,13 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			zap.Float64("load_skew", scheduleDecision.LoadSkew),
 		)
 		account := selection.Account
+		if upstream := service.ResolveOpenAIAccountUpstreamModelForRequest(account, forwardModel, requireCompact); !service.IsAstraModel(forwardModel) &&
+			h.rejectAstraQuota(c, apiKey, upstream, false, streamStarted) {
+			if selection.ReleaseFunc != nil {
+				selection.ReleaseFunc()
+			}
+			return
+		}
 		if previousResponseID != "" && requestPlatform == service.PlatformOpenAI && !account.IsOpenAIApiKey() {
 			// The public Responses HTTP API supports previous_response_id on API-key
 			// accounts. OAuth/SetupToken upstreams do not, so keep searching instead
@@ -1236,6 +1246,10 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 
 	// 解析渠道级模型映射
 	channelMappingMsg, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, reqModel)
+	astraForwardModel := openAIChannelForwardModel(channelMappingMsg, reqModel)
+	if h.rejectAstraQuota(c, apiKey, astraForwardModel, true, false) {
+		return
+	}
 	mappedBodyForMessages := newOpenAIModelMappedBodyCache(body, h.gatewayService.ReplaceModelInBody)
 
 	// 绑定错误透传服务，允许 service 层在非 failover 错误场景复用规则。
@@ -1358,6 +1372,13 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			return
 		}
 		account := selection.Account
+		if upstream := service.ResolveOpenAICompatUpstreamModel(account, astraForwardModel, effectiveMappedModel); !service.IsAstraModel(astraForwardModel) &&
+			h.rejectAstraQuota(c, apiKey, upstream, true, streamStarted) {
+			if selection.ReleaseFunc != nil {
+				selection.ReleaseFunc()
+			}
+			return
+		}
 		sessionHash = ensureOpenAIPoolModeSessionHash(sessionHash, account)
 		reqLog.Debug("openai_messages.account_selected", zap.Int64("account_id", account.ID), zap.String("account_name", account.Name))
 		_ = scheduleDecision
@@ -2540,6 +2561,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	if autoConnection {
 		autoRequest = service.AutoRouteRequest{
 			Capability: service.OpenAIEndpointCapabilityChatCompletions,
+			UserRole:   astraRequestRole(c),
 			WebSocket:  true,
 			Session:    service.AutoRouteSession(c.Request.Header, firstMessage),
 		}
@@ -2557,7 +2579,11 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			return
 		}
 		reqModel, wsRouteModel = decision.Model, decision.Model
-		c.Request = c.Request.WithContext(service.WithAutoRequestedModel(c.Request.Context()))
+		routeCtx := service.WithAutoRequestedModel(c.Request.Context())
+		if decision.SkipAstra {
+			routeCtx = service.WithAstraQuotaExhausted(routeCtx)
+		}
+		c.Request = c.Request.WithContext(routeCtx)
 	}
 	if apiKey.Group != nil && apiKey.Group.Platform == service.PlatformComposite {
 		decision, resolveErr := h.compositeResolver.Resolve(c.Request.Context(), apiKey.Group.ID, reqModel, service.CompositeRouteEndpointResponses)
@@ -2636,6 +2662,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	// 解析渠道级模型映射
 	channelMappingWS, _ := h.gatewayService.ResolveChannelMappingAndRestrict(ctx, apiKey.GroupID, wsRouteModel)
 	wsForwardModel := openAIChannelForwardModel(channelMappingWS, wsRouteModel)
+	if status, message := h.astraAdmission(ctx, apiKey, wsForwardModel); status != 0 {
+		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, message)
+		return
+	}
 
 	var currentUserRelease func()
 	var currentAccountRelease func()
@@ -3069,6 +3099,9 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					routeModel = wsRouteModel
 				}
 				mapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(ctx, apiKey.GroupID, routeModel)
+				if status, message := h.astraAdmission(ctx, apiKey, service.ResolveOpenAIAccountUpstreamModelForRequest(account, mapping.MappedModel, false)); status != 0 {
+					return "", service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, message, nil)
+				}
 				mappedModelUnchanged := false
 				if previous := turnChannelMapping.Load(); previous != nil && previous.turn < turn {
 					mappedModelUnchanged = strings.TrimSpace(previous.mapping.MappedModel) == strings.TrimSpace(mapping.MappedModel)

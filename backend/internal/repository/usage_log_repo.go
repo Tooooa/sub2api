@@ -139,9 +139,10 @@ func appendUsageLogModelQueryFilter(query string, args []any, model string, sour
 }
 
 type usageLogRepository struct {
-	client *dbent.Client
-	sql    sqlExecutor
-	db     *sql.DB
+	astraQuota *service.AstraQuota
+	client     *dbent.Client
+	sql        sqlExecutor
+	db         *sql.DB
 
 	createBatchOnce     sync.Once
 	createBatchCh       chan usageLogCreateRequest
@@ -152,6 +153,12 @@ type usageLogRepository struct {
 
 func NewUsageLogRepository(client *dbent.Client, sqlDB *sql.DB) service.UsageLogRepository {
 	return newUsageLogRepositoryWithSQL(client, sqlDB)
+}
+
+func ProvideUsageLogRepository(client *dbent.Client, db *sql.DB, quota *service.AstraQuota) service.UsageLogRepository {
+	repo := newUsageLogRepositoryWithSQL(client, db)
+	repo.astraQuota = quota
+	return repo
 }
 
 func newUsageLogRepositoryWithSQL(client *dbent.Client, sqlq sqlExecutor) *usageLogRepository {

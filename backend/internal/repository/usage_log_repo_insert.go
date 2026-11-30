@@ -160,10 +160,18 @@ func (r *usageLogRepository) Create(ctx context.Context, log *service.UsageLog) 
 	}
 	requestID := strings.TrimSpace(log.RequestID)
 	if requestID == "" {
-		return r.createSingle(ctx, r.sql, log)
+		inserted, err := r.createSingle(ctx, r.sql, log)
+		if inserted && err == nil {
+			r.astraQuota.InvalidateUsage(ctx, log)
+		}
+		return inserted, err
 	}
 	log.RequestID = requestID
-	return r.createBatched(ctx, log)
+	inserted, err := r.createBatched(ctx, log)
+	if inserted && err == nil {
+		r.astraQuota.InvalidateUsage(ctx, log)
+	}
+	return inserted, err
 }
 
 func (r *usageLogRepository) CreateBestEffort(ctx context.Context, log *service.UsageLog) error {
@@ -175,6 +183,15 @@ func (r *usageLogRepository) CreateBestEffort(ctx context.Context, log *service.
 		_, err := r.createSingle(ctx, tx.Client(), log)
 		return err
 	}
+	return r.createBestEffortAndInvalidate(ctx, log)
+}
+
+func (r *usageLogRepository) createBestEffortAndInvalidate(ctx context.Context, log *service.UsageLog) (err error) {
+	defer func() {
+		if err == nil {
+			r.astraQuota.InvalidateUsage(ctx, log)
+		}
+	}()
 	if r.db == nil {
 		_, err := r.createSingle(ctx, r.sql, log)
 		return err
