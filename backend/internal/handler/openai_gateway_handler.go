@@ -2662,8 +2662,8 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	// 解析渠道级模型映射
 	channelMappingWS, _ := h.gatewayService.ResolveChannelMappingAndRestrict(ctx, apiKey.GroupID, wsRouteModel)
 	wsForwardModel := openAIChannelForwardModel(channelMappingWS, wsRouteModel)
-	if status, message := h.astraAdmission(ctx, apiKey, wsForwardModel); status != 0 {
-		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, message)
+	if status, _ := h.astraAdmission(ctx, apiKey, wsForwardModel); status != 0 {
+		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "weekly Astra quota reached or unavailable")
 		return
 	}
 
@@ -3099,8 +3099,8 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 					routeModel = wsRouteModel
 				}
 				mapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(ctx, apiKey.GroupID, routeModel)
-				if status, message := h.astraAdmission(ctx, apiKey, service.ResolveOpenAIAccountUpstreamModelForRequest(account, mapping.MappedModel, false)); status != 0 {
-					return "", service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, message, nil)
+				if status, _ := h.astraAdmission(ctx, apiKey, service.ResolveOpenAIAccountUpstreamModelForRequest(account, mapping.MappedModel, false)); status != 0 {
+					return "", service.NewOpenAIWSClientCloseError(coderws.StatusPolicyViolation, "weekly Astra quota reached or unavailable", nil)
 				}
 				mappedModelUnchanged := false
 				if previous := turnChannelMapping.Load(); previous != nil && previous.turn < turn {

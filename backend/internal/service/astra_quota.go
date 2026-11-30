@@ -116,7 +116,7 @@ func (q *AstraQuota) Status(ctx context.Context, userID int64, role string) (Ast
 	if err != nil {
 		return status, err
 	}
-	status.RemainingUSD = max(0, status.LimitUSD-status.UsedUSD)
+	status.RemainingUSD = math.Max(0, status.LimitUSD-status.UsedUSD)
 	if cacheReadable {
 		payload, err := json.Marshal(status)
 		if err != nil {
@@ -125,7 +125,7 @@ func (q *AstraQuota) Status(ctx context.Context, userID int64, role string) (Ast
 		// A completed write fences an older SQL read before it can refill Redis.
 		if refilled, err := refillAstraQuota.Run(ctx, q.cache, []string{key}, observed, payload, astraQuotaTTL.Milliseconds()).Result(); err == nil && refilled == int64(0) {
 			status.UsedUSD, err = q.spend(ctx, userID, start, end)
-			status.RemainingUSD = max(0, status.LimitUSD-status.UsedUSD)
+			status.RemainingUSD = math.Max(0, status.LimitUSD-status.UsedUSD)
 			return status, err
 		}
 	}
@@ -164,7 +164,7 @@ func WithAstraQuotaExhausted(ctx context.Context) context.Context {
 }
 
 func astraQuotaExhausted(ctx context.Context) bool {
-	return ctx.Value(astraQuotaContextKey{}) == true
+	return ctx != nil && ctx.Value(astraQuotaContextKey{}) == true
 }
 
 // ResolveOpenAICompatUpstreamModel mirrors the mapping for Chat and Messages.
