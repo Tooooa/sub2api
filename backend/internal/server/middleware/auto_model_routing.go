@@ -21,11 +21,10 @@ func AutoModelRouting(routing *service.AutoModelRouting) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		var request service.AutoRouteRequest
+		request := service.AutoRouteRequest{Capability: service.OpenAIEndpointCapabilityChatCompletions}
 		switch c.FullPath() {
 		case "/v1/chat/completions", "/chat/completions", "/v1/messages", "/messages",
 			"/v1/messages/count_tokens", "/messages/count_tokens":
-			request.Capability = service.OpenAIEndpointCapabilityChatCompletions
 		case "/v1/responses", "/responses", "/backend-api/codex/responses":
 		case "/v1/responses/*subpath", "/responses/*subpath", "/backend-api/codex/responses/*subpath":
 			if c.Param("subpath") != "/compact" {

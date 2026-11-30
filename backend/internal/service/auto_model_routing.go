@@ -358,7 +358,7 @@ func (s *AutoModelRouting) Resolve(ctx context.Context, userID int64, group *Gro
 }
 
 func (s *AutoModelRouting) Preview(ctx context.Context, userID int64, group *Group, cfg AutoRouteConfig) (AutoRouteDecision, error) {
-	return s.resolve(ctx, userID, group, AutoRouteRequest{}, autoRouteVersion{Config: cfg})
+	return s.resolve(ctx, userID, group, AutoRouteRequest{Capability: OpenAIEndpointCapabilityChatCompletions}, autoRouteVersion{Config: cfg})
 }
 
 func (s *AutoModelRouting) resolve(ctx context.Context, userID int64, group *Group, request AutoRouteRequest, version autoRouteVersion) (AutoRouteDecision, error) {
