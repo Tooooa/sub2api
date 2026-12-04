@@ -139,7 +139,7 @@ onMounted(load)
 </template>
 <ol v-else class="grid gap-4 text-sm text-gray-500 dark:text-dark-300 sm:grid-cols-3">
 <li v-for="n in 3" :key="n">
-<span class="mb-2 flex h-7 w-7 items-center justify-center rounded-full bg-primary-50 font-semibold text-primary-600 dark:bg-primary-900/30">{{n}}</span>{{t('codexHub.step'+n)}}</li>
+<span class="mb-2 flex h-7 w-7 items-center justify-center rounded-full bg-primary-50 font-semibold text-primary-600 dark:bg-primary-900/30">{{n}}</span>{{t(['codexHub.step1','codexHub.step2','codexHub.step3'][n-1])}}</li>
 </ol>
 </div>
 </div>
