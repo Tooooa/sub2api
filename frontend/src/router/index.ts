@@ -277,6 +277,12 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/codex-tokens',
+    name: 'CodexTokens',
+    component: () => import('@/views/user/CodexTokensView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: 'Codex Tokens', titleKey: 'nav.codexTokens' }
+  },
+  {
     path: '/profile',
     name: 'Profile',
     component: () => import('@/views/user/ProfileView.vue'),

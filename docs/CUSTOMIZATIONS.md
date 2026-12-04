@@ -63,3 +63,7 @@ up or renewing, the operator can clear the pause with account recovery.
 Never build source code or container images on the Los Angeles production
 server. A Codex heartbeat may periodically inspect upstream and recommend an
 update, but it must not deploy without explicit confirmation.
+
+## Native Codex token workspace
+
+`/codex-tokens` is an authenticated self-service route shared by users and the administrator's personal navigation. It reuses the native layout, Select, Toggle, StatCard, BaseDialog, icons, quota cards and toast store. `frontend/src/api/codexHub.ts` uses the existing JWT/refresh interceptors with an empty baseURL for `/glm-status/api/codex-token/*`; raw JSON remains unwrapped and API errors retain message. OAuth refresh credentials are never accepted by the import adapter. The production baseline is c17f2a28a67cd47cddc6561a798f7f59110178ed; auto-routing and Astra backend code are unchanged. All verification/build work runs on the independent release-builder.

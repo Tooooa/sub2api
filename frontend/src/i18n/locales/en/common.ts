@@ -163,6 +163,7 @@ export default {
 
   // Navigation
   nav: {
+    codexTokens: "Codex Tokens",
     dashboard: 'Dashboard',
     announcements: 'Announcements',
     apiKeys: 'API Keys',

@@ -163,6 +163,7 @@ export default {
 
   // Navigation
   nav: {
+    codexTokens: "专属 Codex 令牌",
     dashboard: '仪表盘',
     announcements: '公告',
     apiKeys: 'API 密钥',
