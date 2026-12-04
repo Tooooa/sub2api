@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, h } from 'vue'
+import { useRouter } from 'vue-router'
+import { hasCodexTokenAccess } from '@/composables/useCodexTokenAccess'
 import { useI18n } from 'vue-i18n'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import Select from '@/components/common/Select.vue'
@@ -14,6 +16,7 @@ import CodexQuota from '@/components/codex/CodexQuota.vue'
 import { codexHub, type HubState, type HubAccount } from '@/api/codexHub'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
+const router=useRouter()
 const {t}=useI18n(),app=useAppStore(),auth=useAuthStore()
 const state=ref<HubState>(),loading=ref(true),busy=ref(false),tab=ref('mine'),selected=ref<number|null>(null),showDiagnoseModal=ref(false),searchQuery=ref(''),archives=ref(false),filter=ref('all'),os=ref('mac'),newKey=ref('')
 const assignees=ref<Record<number,number|null>>({}),targets=ref<Record<string,number|null>>({})
@@ -33,7 +36,7 @@ const plan=(a:HubAccount)=>a.plan.toLowerCase()==='pro'?'Pro':a.plan.toLowerCase
 const hours=(a:HubAccount)=>a.exp>0&&Number.isFinite(a.remaining_hours)?Math.max(0,a.remaining_hours)+'h':'—'
 const date=(v:number|string|null|undefined)=>!v?'—':new Date(typeof v==='number'?v*1000:v).toLocaleString()
 function error(e:unknown){app.showError(e&&typeof e==='object'&&'message' in e?String(e.message):t('codexHub.failed'))}
-async function load(){loading.value=true;try{state.value=await codexHub.me();if(!state.value.accounts.some(a=>a.id===selected.value))selected.value=state.value.accounts[0]?.id??null;for(const r of pending.value)targets.value[r.id]=r.recommended_account_id??r.candidates?.[0]??null}catch(e){error(e)}finally{loading.value=false}}
+async function load(){loading.value=true;try{state.value=await codexHub.me();if(!hasCodexTokenAccess(state.value)){await router.replace('/dashboard');return;}if(!state.value.accounts.some(a=>a.id===selected.value))selected.value=state.value.accounts[0]?.id??null;for(const r of pending.value)targets.value[r.id]=r.recommended_account_id??r.candidates?.[0]??null}catch(e){error(e)}finally{loading.value=false}}
 async function run(fn:()=>Promise<void>){if(busy.value)return;busy.value=true;try{await fn()}catch(e){error(e)}finally{busy.value=false}}
 async function act(path:string,body:Record<string,unknown>){await run(async()=>{const r=await codexHub.action(path,body);await load();app.showSuccess(r.message||t('codexHub.saved'))})}
 async function exportToken(mode:string){if(!account.value)return;await run(async()=>{const d=await codexHub.export(account.value!.id);if(mode==='launch'){if(!d.cockpit_deeplink.startsWith('cockpit-tools://import?'))throw Error(t('codexHub.failed'));window.location.href=d.cockpit_deeplink}else if(mode==='copy'){await navigator.clipboard.writeText(JSON.stringify(d.tokens,null,2));app.showSuccess(t('codexHub.copied'))}else{const url=URL.createObjectURL(new Blob([JSON.stringify(d.tokens,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='codex-token.json';a.click();URL.revokeObjectURL(url)}})}

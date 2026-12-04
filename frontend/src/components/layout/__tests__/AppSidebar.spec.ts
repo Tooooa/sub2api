@@ -80,3 +80,5 @@ describe('AppSidebar subscription feature flag', () => {
     expect(componentSource).toMatch(/path: '\/purchase'[^\n]*label: purchaseNavLabel\.value/)
   })
 })
+
+it('gates native Codex navigation with the shared access flag',()=>{expect(componentSource).toMatch(/path: '\/codex-tokens'[^\n]*featureFlag: flagCodexTokenAccess/)} )

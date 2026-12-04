@@ -4,8 +4,9 @@ import View from '../CodexTokensView.vue'
 import Select from '@/components/common/Select.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import { accessOnly } from '@/api/codexHub'
-const mocks=vi.hoisted(()=>({me:vi.fn(),action:vi.fn(),export:vi.fn(),success:vi.fn(),error:vi.fn()}))
+const mocks=vi.hoisted(()=>({replace:vi.fn(),me:vi.fn(),action:vi.fn(),export:vi.fn(),success:vi.fn(),error:vi.fn()}))
 vi.mock('@/api/codexHub',async original=>({...await original<typeof import('@/api/codexHub')>(),codexHub:{me:mocks.me,action:mocks.action,export:mocks.export}}))
+vi.mock('vue-router',()=>({useRouter:()=>({replace:mocks.replace})}))
 vi.mock('@/stores/auth',()=>({useAuthStore:()=>({user:{id:34}})}))
 vi.mock('@/stores/app',()=>({useAppStore:()=>({showSuccess:mocks.success,showError:mocks.error})}))
 vi.mock('vue-i18n',async original=>({...await original<typeof import('vue-i18n')>(),useI18n:()=>({t:(key:string)=>key})}))
@@ -18,5 +19,6 @@ describe('native Codex token workspace',()=>{
  it('renders owned error account, quota and diagnosis through native dialog',async()=>{const w=await create();expect(w.text()).toContain(account.email);expect(w.text()).toContain('60%');await w.findAll('button').find(b=>b.text().includes('codexHub.diagnose'))!.trigger('click');await flushPromises();expect(document.body.textContent).toContain('codexHub.diagnoseTitle');const option=Array.from(document.body.querySelectorAll('button')).find(b=>b.textContent?.includes('codexHub.reason.expired'))!;option.click();await flushPromises();expect(mocks.action).toHaveBeenCalledWith('troubleshoot',{account_id:37,reason:'expired'});w.unmount()})
  it('shows native admin assignments and pool toggle actions',async()=>{admin=true;const w=await create();await w.findAll('button').find(b=>b.text().includes('codexHub.pool'))!.trigger('click');await flushPromises();expect(w.text()).toContain('魏钰坤');expect(w.find('textarea').exists()).toBe(false);expect(w.find('select').exists()).toBe(false);w.findComponent(Select).vm.$emit('update:modelValue',34);await flushPromises();await w.findAll('button').find(b=>b.text()==='codexHub.assign')!.trigger('click');await flushPromises();expect(mocks.action).toHaveBeenCalledWith('admin/assign',{account_id:37,user_id:34});w.findAllComponents(Toggle).at(-1)!.vm.$emit('update:modelValue',false);await flushPromises();expect(mocks.action).toHaveBeenCalledWith('admin/pool-mode',{account_id:37,pool_shared:false});w.unmount()})
  it('shows API error messages in native toast',async()=>{mocks.me.mockRejectedValueOnce({message:'session expired'});const w=await create();expect(mocks.error).toHaveBeenCalledWith('session expired');w.unmount()})
+ it('redirects an unassigned user away from the workspace',async()=>{mocks.me.mockResolvedValueOnce({...fixture(),accounts:[]});const w=await create();expect(mocks.replace).toHaveBeenCalledWith('/dashboard');w.unmount()})
  it('never accepts refresh credentials and returns only three token fields',()=>{const good={id_token:'synthetic',access_token:'synthetic',account_id:'synthetic'};expect(accessOnly(good)).toEqual(good);expect(()=>accessOnly({...good,refresh_token:'synthetic'} as typeof good)).toThrow();expect(accessOnly({...good,extra:'discard'} as typeof good)).toEqual(good)})
 })
