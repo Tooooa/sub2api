@@ -6,6 +6,7 @@ import Toggle from '@/components/common/Toggle.vue'
 import { accessOnly } from '@/api/codexHub'
 const mocks=vi.hoisted(()=>({me:vi.fn(),action:vi.fn(),export:vi.fn(),success:vi.fn(),error:vi.fn()}))
 vi.mock('@/api/codexHub',async original=>({...await original<typeof import('@/api/codexHub')>(),codexHub:{me:mocks.me,action:mocks.action,export:mocks.export}}))
+vi.mock('@/stores/auth',()=>({useAuthStore:()=>({user:{id:34}})}))
 vi.mock('@/stores/app',()=>({useAppStore:()=>({showSuccess:mocks.success,showError:mocks.error})}))
 vi.mock('vue-i18n',async original=>({...await original<typeof import('vue-i18n')>(),useI18n:()=>({t:(key:string)=>key})}))
 const account={id:37,email:'abc***@example.test',plan:'pro',status:'error',schedulable:true,iat:100,exp:9999999999,remaining_hours:100,quota:{codex_5h_used_percent:20,codex_7d_used_percent:60},assigned_users:[{id:34,name:'魏钰坤'}]}
