@@ -30,6 +30,7 @@ function match(a:HubAccount,f:string){return f==='all'||f==='assigned'&&!!a.assi
 const visible=computed(()=>all.value.filter(a=>(archives.value||!a.archived)&&match(a,filter.value)&&[a.id,a.email,...(a.assigned_users||[]).map(u=>u.name)].join(' ').toLowerCase().includes(searchQuery.value.toLowerCase().replace(/^#/,''))))
 const stats=computed(()=>[{key:'total',value:managed.value.length,variant:'primary' as const,icon:'grid' as const},{key:'assigned',value:managed.value.filter(a=>a.assigned_users?.length).length,variant:'success' as const,icon:'users' as const},{key:'spare',value:managed.value.filter(spare).length,variant:'primary' as const,icon:'key' as const},{key:'attention',value:managed.value.filter(a=>match(a,'error')).length+' / '+pending.value.length,variant:'warning' as const,icon:'bell' as const}])
 const plan=(a:HubAccount)=>a.plan.toLowerCase()==='pro'?'Pro':a.plan.toLowerCase().includes('lite')?'Pro Lite':a.plan
+const hours=(a:HubAccount)=>a.exp>0&&Number.isFinite(a.remaining_hours)?Math.max(0,a.remaining_hours)+'h':'—'
 const date=(v:number|string|null|undefined)=>!v?'—':new Date(typeof v==='number'?v*1000:v).toLocaleString()
 function error(e:unknown){app.showError(e&&typeof e==='object'&&'message' in e?String(e.message):t('codexHub.failed'))}
 async function load(){loading.value=true;try{state.value=await codexHub.me();if(!state.value.accounts.some(a=>a.id===selected.value))selected.value=state.value.accounts[0]?.id??null;for(const r of pending.value)targets.value[r.id]=r.recommended_account_id??r.candidates?.[0]??null}catch(e){error(e)}finally{loading.value=false}}
@@ -40,7 +41,7 @@ async function generate(){await run(async()=>{const r=await codexHub.action('pul
 const command=computed(()=>{const base=window.location.origin;return os.value==='mac'?`curl -fsS '${base}/glm-status/scripts/codex-token-sync.py' -o "$HOME/.codex-token-sync-install.py" && python3 "$HOME/.codex-token-sync-install.py" --install --server '${base}' --key '${newKey.value}' && rm "$HOME/.codex-token-sync-install.py"`:`[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $p=Join-Path $env:TEMP 'codex-token-sync.ps1'; Invoke-WebRequest -UseBasicParsing '${base}/glm-status/scripts/codex-token-sync.ps1' -OutFile $p; & $p -Install -Server '${base}' -Key '${newKey.value}'`})
 async function copyCommand(){await run(async()=>{await navigator.clipboard.writeText(command.value);app.showSuccess(t('codexHub.copied'))})}
 function diagnose(reason:string){showDiagnoseModal.value=false;void act('troubleshoot',{account_id:account.value?.id,reason})}
-function badge(a:HubAccount){return a.locked?t('codexHub.locked'):a.owner_uid?t('codexHub.owner'):a.status!=='active'?t('codexHub.unhealthy'):a.pool_shared===false?t('codexHub.exclusive'):t('codexHub.shared')}
+function badge(a:HubAccount){return a.locked?t('codexHub.locked'):a.owner_uid?t('codexHub.owner'):a.pool_shared===false?t('codexHub.exclusive'):t('codexHub.shared')}
 onMounted(load)
 </script>
 <template>
@@ -98,7 +99,7 @@ onMounted(load)
 <CodexQuota :label="t('codexHub.week')" :value="account.quota.codex_7d_used_percent" :hint="t('codexHub.reset')+' '+date(account.quota.codex_7d_reset_at)"/>
 </div>
 <div class="grid gap-4 text-sm sm:grid-cols-3">
-<div v-for="m in [{key:'issued',value:date(account.iat)},{key:'expires',value:date(account.exp)},{key:'remaining',value:account.remaining_hours+'h'}]" :key="m.key">
+<div v-for="m in [{key:'issued',value:date(account.iat)},{key:'expires',value:date(account.exp)},{key:'remaining',value:hours(account)}]" :key="m.key">
 <p class="text-gray-500 dark:text-dark-400">{{t('codexHub.'+m.key)}}</p>
 <p class="mt-1 font-medium text-gray-900 dark:text-white">{{m.value}}</p>
 </div>
@@ -191,7 +192,7 @@ onMounted(load)
 <p class="mt-1 truncate text-xs text-gray-500" :title="acc.email">{{acc.email}}</p>
 </div>
 </div>
-<span class="badge shrink-0" :class="acc.status!=='active'?'badge-danger':acc.locked?'badge-primary':acc.owner_uid?'badge-warning':'badge-success'">{{badge(acc)}}</span>
+<div class="flex shrink-0 flex-col items-end gap-1.5"><span class="badge" :class="acc.locked||acc.pool_shared===false?'badge-primary':acc.owner_uid?'badge-warning':'badge-success'">{{badge(acc)}}</span><span v-if="acc.status!=='active'" class="badge badge-danger">{{t('codexHub.unhealthy')}}</span></div>
 </div>
  <div class="flex-1 space-y-4 p-5">
 <div class="space-y-3 rounded-xl border border-gray-100 bg-gray-50/80 p-3.5 dark:border-dark-700/60 dark:bg-dark-900/50">
@@ -222,7 +223,7 @@ onMounted(load)
 </label>
 <span v-else class="text-xs text-gray-400">{{t('codexHub.locked')}}</span>
 <div class="flex shrink-0 items-center gap-2">
-<span class="text-xs text-gray-400">{{acc.remaining_hours}}h</span>
+<span class="text-xs text-gray-400">{{hours(acc)}}</span>
 <button class="btn btn-ghost btn-sm !px-2.5 !py-1 text-xs" :title="t('codexHub.refresh')" :disabled="busy" @click="act('admin/refresh',{account_id:acc.id})">
 <Icon name="refresh" size="xs"/>{{t('codexHub.testRefresh')}}</button>
 </div>
